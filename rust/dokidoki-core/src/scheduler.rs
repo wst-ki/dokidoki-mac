@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::DokiConfig;
 use crate::rng::Xoshiro256PlusPlus;
+use crate::stats::{current_local_date, DailyStats};
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +64,14 @@ pub struct Scheduler {
     last_interval_ratio: Option<f64>,
     pending_event: DokiEvent,
     config_path: Option<PathBuf>,
+    stats_path: Option<PathBuf>,
+    stats_date: String,
+    base_total_focus_sec: u64,
+    base_total_micro_count: u32,
+    last_saved_focus_sec: u64,
+    last_saved_micro_count: u32,
+    last_date_check: Instant,
+    stats_dirty: bool,
 }
 
 impl Scheduler {
@@ -72,6 +81,21 @@ impl Scheduler {
             None => DokiConfig::default(),
         };
         config.sanitize();
+        let stats_path = config_path.as_ref().map(|p| p.with_file_name("stats.json"));
+        let today = current_local_date();
+        let loaded_stats = match &stats_path {
+            Some(path) => DailyStats::load_for_date(path, &today),
+            None => DailyStats::for_date(&today),
+        };
+        let base_total_focus_sec = loaded_stats
+            .total_focus_sec
+            .saturating_sub(loaded_stats.today_focus_sec);
+        let base_total_micro_count = loaded_stats
+            .total_micro_count
+            .saturating_sub(loaded_stats.today_micro_count);
+        let rolled_over = loaded_stats.today_focus_sec == 0
+            && loaded_stats.today_micro_count == 0
+            && (loaded_stats.total_focus_sec > 0 || loaded_stats.total_micro_count > 0);
         Self {
             config,
             rng: Xoshiro256PlusPlus::from_os_entropy(),
@@ -83,11 +107,19 @@ impl Scheduler {
             next_micro_remaining: Duration::ZERO,
             micro_remaining: Duration::ZERO,
             session_micro_count: 0,
-            today_micro_count: 0,
-            today_focus: Duration::ZERO,
+            today_micro_count: loaded_stats.today_micro_count,
+            today_focus: Duration::from_secs(loaded_stats.today_focus_sec),
             last_interval_ratio: None,
             pending_event: DokiEvent::None,
             config_path,
+            stats_path,
+            stats_date: loaded_stats.date,
+            base_total_focus_sec,
+            base_total_micro_count,
+            last_saved_focus_sec: loaded_stats.today_focus_sec,
+            last_saved_micro_count: loaded_stats.today_micro_count,
+            last_date_check: Instant::now(),
+            stats_dirty: rolled_over,
         }
     }
 
@@ -111,6 +143,60 @@ impl Scheduler {
             last_interval_ratio: None,
             pending_event: DokiEvent::None,
             config_path: None,
+            stats_path: None,
+            stats_date: String::from("2026-12-07"),
+            base_total_focus_sec: 0,
+            base_total_micro_count: 0,
+            last_saved_focus_sec: 0,
+            last_saved_micro_count: 0,
+            last_date_check: Instant::now(),
+            stats_dirty: false,
+        }
+    }
+
+    /// Rolls over daily counters if the calendar date changed and persists immediately.
+    pub fn sync_date(&mut self, current_date: &str) {
+        if current_date == self.stats_date {
+            return;
+        }
+        self.base_total_focus_sec = self
+            .base_total_focus_sec
+            .saturating_add(self.today_focus.as_secs());
+        self.base_total_micro_count = self
+            .base_total_micro_count
+            .saturating_add(self.today_micro_count);
+        self.today_focus = Duration::ZERO;
+        self.today_micro_count = 0;
+        self.stats_date = current_date.to_string();
+        self.stats_dirty = true;
+        self.flush_stats();
+    }
+
+    /// Atomically persists daily & lifetime stats to `stats.json` if any counter changed.
+    pub fn flush_stats(&mut self) {
+        let Some(path) = &self.stats_path else {
+            return;
+        };
+        let today_sec = self.today_focus.as_secs();
+        if !self.stats_dirty
+            && today_sec == self.last_saved_focus_sec
+            && self.today_micro_count == self.last_saved_micro_count
+        {
+            return;
+        }
+        let payload = DailyStats {
+            date: self.stats_date.clone(),
+            today_focus_sec: today_sec,
+            today_micro_count: self.today_micro_count,
+            total_focus_sec: self.base_total_focus_sec.saturating_add(today_sec),
+            total_micro_count: self
+                .base_total_micro_count
+                .saturating_add(self.today_micro_count),
+        };
+        if payload.save_to_path(path).is_ok() {
+            self.last_saved_focus_sec = today_sec;
+            self.last_saved_micro_count = self.today_micro_count;
+            self.stats_dirty = false;
         }
     }
 
@@ -203,6 +289,7 @@ impl Scheduler {
             ) {
                 self.paused_from = self.phase;
                 self.phase = DokiPhase::Paused;
+                self.flush_stats();
             }
         }
     }
@@ -224,6 +311,7 @@ impl Scheduler {
         self.next_micro_remaining = Duration::ZERO;
         self.micro_remaining = Duration::ZERO;
         self.pending_event = DokiEvent::None;
+        self.flush_stats();
     }
 
     pub fn skip_rest(&mut self, now: Instant) {
@@ -248,6 +336,14 @@ impl Scheduler {
     }
 
     pub fn tick_at(&mut self, now: Instant) -> DokiSnapshot {
+        if self.stats_path.is_some()
+            && now.saturating_duration_since(self.last_date_check) >= Duration::from_secs(60)
+        {
+            self.last_date_check = now;
+            let today = current_local_date();
+            self.sync_date(&today);
+        }
+
         if self.pending_event != DokiEvent::None {
             let ev = self.pending_event;
             self.pending_event = DokiEvent::None;
@@ -330,6 +426,12 @@ impl Scheduler {
                 }
             }
             DokiPhase::Idle | DokiPhase::Paused => {}
+        }
+
+        if matches!(event, DokiEvent::MicroBreakEnd | DokiEvent::FocusEnd)
+            || self.today_focus.as_secs() >= self.last_saved_focus_sec.saturating_add(60)
+        {
+            self.flush_stats();
         }
 
         self.build_snapshot(event)

@@ -38,24 +38,24 @@
 - **极致省电与低 WindowServer 负载**
   - 闲置/暂停阶段定时器彻底停摆（实测 **`0.0%` CPU**）；弹窗关闭即释放 SwiftUI `NSHostingController` 视图树；菜单栏默认按**分钟**显示（每分钟仅刷新一次），也可在右键菜单或设置中按需切换显示秒数。
 - **不抢焦点的微休息胶囊浮层**
-  - 微休息到来时在屏幕顶部居中显示半透明胶囊倒计时，**右上角支持点击 `×` 立即关闭本次浮层**，全程不抢当前工作窗口焦点；也可在设置中彻底关闭浮层，只保留声音提醒。
+  - 微休息到来时在当前鼠标所在屏幕顶部居中显示半透明胶囊倒计时，支持跨桌面与全屏空间（`hidesOnDeactivate = false`、`.statusBar` 层级、刘海安全区适配），**右上角支持点击 `×` 立即关闭本次浮层**，全程不抢当前工作窗口焦点；也可在设置中彻底关闭浮层，只保留声音提醒。
 - **双随机算法与快捷预设**
   - 支持 **流节奏**（三角分布 + 首轮预热保护 + 连续短间隔防扎堆重抽）与 **真随机**（均匀分布）两种调度模式。
   - 内置 **90/20 标准**、**45/10 轻量**、**无限专注** 与 **快速体验（15–30s）** 四种预设。
 - **纯本地、零权限、零遥测**
-  - 不请求录屏、辅助功能、麦克风、通知或联网权限，配置仅保存在本地 `~/Library/Application Support/dev.wstki.DokiDoki/config.json`。
+  - 不请求录屏、辅助功能、麦克风、通知或联网权限；配置与每日统计仅保存在本地 `~/Library/Application Support/dev.wstki.DokiDoki/`（`config.json` 与按日自动轮转的 `stats.json`）。
 
 ---
 
 ## 下载与安装（macOS 15+ Apple Silicon）
 
-1. 前往 [**Releases 最新版本**](https://github.com/wst-ki/dokidoki-mac/releases/latest) 下载 `DokiDoki-0.1.0-arm64.dmg`（或 `.zip`）。
+1. 前往 [**Releases 最新版本**](https://github.com/wst-ki/dokidoki-mac/releases/latest) 下载 `DokiDoki-0.1.1-arm64.dmg`（或 `.zip`）。
 2. 将 `DokiDoki.app` 拖入 **`/Applications`（应用程序）** 文件夹并启动。
 
 > [!IMPORTANT]
 > **首次打开需要在「系统设置」中允许使用（Gatekeeper 放行说明）**
 >
-> 由于当前 `v0.1.0` 使用本地 ad-hoc 签名（未接入 Apple Developer ID 公证），从浏览器下载的 `.dmg`/`.zip` 会带有 macOS 隔离标记，**首次双击时系统会拦截并提示无法验证开发者**。只需按以下任一方式放行一次即可正常使用：
+> 由于当前 `v0.1.1` 使用本地 ad-hoc 签名（未接入 Apple Developer ID 公证），从浏览器下载的 `.dmg`/`.zip` 会带有 macOS 隔离标记，**首次双击时系统会拦截并提示无法验证开发者**。只需按以下任一方式放行一次即可正常使用：
 >
 > - **方式一：系统设置放行（推荐）**
 >   1. 首次双击弹出提示后点击 **「完成」**；

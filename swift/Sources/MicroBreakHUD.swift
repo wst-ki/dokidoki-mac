@@ -145,6 +145,13 @@ final class MicroBreakHUDController: NSObject {
     private var closeButton: HUDCloseButton?
     private var isVisible = false
     private var lastDisplayedSeconds: Int?
+    nonisolated(unsafe) private var spaceObserver: NSObjectProtocol?
+
+    deinit {
+        if let observer = spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
 
     func show(remainingSeconds: Int) {
         if isVisible && lastDisplayedSeconds == remainingSeconds {
@@ -160,6 +167,7 @@ final class MicroBreakHUDController: NSObject {
 
         if !isVisible {
             positionTopCenter(panel)
+            installSpaceObserver()
             isVisible = true
             panel.alphaValue = 0.0
             panel.orderFrontRegardless()
@@ -178,6 +186,7 @@ final class MicroBreakHUDController: NSObject {
 
     func hide() {
         lastDisplayedSeconds = nil
+        removeSpaceObserver()
         guard isVisible, let panel else { return }
         isVisible = false
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -207,9 +216,10 @@ final class MicroBreakHUDController: NSObject {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .floating
+        panel.hidesOnDeactivate = false
+        panel.level = .statusBar
         panel.ignoresMouseEvents = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
 
         let container = NSView(frame: NSRect(origin: .zero, size: size))
@@ -235,11 +245,38 @@ final class MicroBreakHUDController: NSObject {
         hide()
     }
 
+    private func installSpaceObserver() {
+        removeSpaceObserver()
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isVisible, let panel = self.panel else { return }
+                self.positionTopCenter(panel)
+                panel.orderFrontRegardless()
+            }
+        }
+    }
+
+    private func removeSpaceObserver() {
+        if let observer = spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            spaceObserver = nil
+        }
+    }
+
     private func positionTopCenter(_ panel: NSPanel) {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        guard let visible = screen?.visibleFrame else { return }
-        let x = visible.midX - panel.frame.width / 2
-        let y = visible.maxY - panel.frame.height + 2
+        let mouseLoc = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) })
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        guard let screen else { return }
+        let safeTop = screen.frame.maxY - screen.safeAreaInsets.top
+        let topEdge = min(screen.visibleFrame.maxY, safeTop)
+        let x = screen.frame.midX - panel.frame.width / 2
+        let y = topEdge - panel.frame.height + 2
         panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 }

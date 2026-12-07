@@ -1,6 +1,7 @@
 mod config;
 mod rng;
 mod scheduler;
+mod stats;
 mod synth;
 
 use std::ffi::CStr;
@@ -44,8 +45,20 @@ pub extern "C" fn doki_engine_new(config_path: *const c_char) -> *mut DokiEngine
 pub extern "C" fn doki_engine_free(engine: *mut DokiEngine) {
     if !engine.is_null() {
         unsafe {
-            drop(Box::from_raw(engine));
+            let mut boxed = Box::from_raw(engine);
+            boxed.scheduler.flush_stats();
+            drop(boxed);
         }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn doki_flush_stats(engine: *mut DokiEngine) {
+    if engine.is_null() {
+        return;
+    }
+    unsafe {
+        (*engine).scheduler.flush_stats();
     }
 }
 
@@ -357,5 +370,58 @@ mod tests {
                 assert!(mean.abs() < 20.0, "DC offset too high for p={preset} c={cue}: {mean:.2}");
             }
         }
+    }
+
+    #[test]
+    fn test_current_local_date_format() {
+        let d = stats::current_local_date();
+        assert_eq!(d.len(), 10);
+        assert_eq!(&d[4..5], "-");
+        assert_eq!(&d[7..8], "-");
+        assert!(d[0..4].chars().all(|c| c.is_ascii_digit()));
+        assert!(d[5..7].chars().all(|c| c.is_ascii_digit()));
+        assert!(d[8..10].chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn test_stats_roundtrip_and_day_rollover() {
+        let dir = std::env::temp_dir().join("dokidoki_test_stats");
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg_path = dir.join("config.json");
+        let stats_path = dir.join("stats.json");
+
+        let today = stats::current_local_date();
+        let initial = stats::DailyStats {
+            date: today.clone(),
+            today_focus_sec: 10500,
+            today_micro_count: 42,
+            total_focus_sec: 20500,
+            total_micro_count: 80,
+        };
+        initial.save_to_path(&stats_path).expect("save stats");
+
+        // Same day reload restores today_* and total_*
+        let loaded_same = stats::DailyStats::load_for_date(&stats_path, &today);
+        assert_eq!(loaded_same, initial);
+
+        // Next day reload resets today_* to 0 while keeping lifetime totals
+        let loaded_next = stats::DailyStats::load_for_date(&stats_path, "2099-01-01");
+        assert_eq!(loaded_next.today_focus_sec, 0);
+        assert_eq!(loaded_next.today_micro_count, 0);
+        assert_eq!(loaded_next.total_focus_sec, 20500);
+        assert_eq!(loaded_next.total_micro_count, 80);
+
+        // Scheduler loads today's stats, increments, and persists across restart
+        let mut sched = Scheduler::new(Some(cfg_path.clone()));
+        assert_eq!(sched.snapshot().today_focus_sec, 10500);
+        assert_eq!(sched.snapshot().today_micro_count, 42);
+        sched.sync_date("2099-01-02");
+        assert_eq!(sched.snapshot().today_focus_sec, 0);
+        assert_eq!(sched.snapshot().today_micro_count, 0);
+        let after_rollover = stats::DailyStats::load_for_date(&stats_path, "2099-01-02");
+        assert_eq!(after_rollover.total_focus_sec, 20500);
+        assert_eq!(after_rollover.total_micro_count, 80);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

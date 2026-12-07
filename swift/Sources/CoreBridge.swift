@@ -230,6 +230,12 @@ final class DokiViewModel: ObservableObject {
         pushStatusUpdate()
     }
 
+    func flushStats() {
+        if let engine {
+            doki_flush_stats(engine)
+        }
+    }
+
     func skipRest() {
         guard let engine else { return }
         doki_skip_rest(engine)

@@ -70,6 +70,7 @@ typedef struct DokiByteBuffer {
 
 DokiEngine *doki_engine_new(const char *config_path);
 void doki_engine_free(DokiEngine *engine);
+void doki_flush_stats(DokiEngine *engine);
 
 DokiConfig doki_get_config(const DokiEngine *engine);
 void doki_set_config(DokiEngine *engine, DokiConfig config);

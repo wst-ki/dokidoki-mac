@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="DokiDoki"
-APP_VERSION="0.1.0"
+APP_VERSION="0.1.1"
 BUNDLE_ID="${DOKIDOKI_BUNDLE_ID:-dev.wstki.DokiDoki}"
 PROFILE="release"
 DO_INSTALL=false

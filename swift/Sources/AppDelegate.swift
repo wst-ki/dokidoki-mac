@@ -36,6 +36,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         vm.pushStatusUpdate(force: true)
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        viewModel?.flushStats()
+    }
+
     private func updateStatusButton(symbolName: String, title: String) {
         guard let button = statusItem.button else { return }
         guard symbolName != lastStatusSymbol || title != lastStatusTitle else { return }
