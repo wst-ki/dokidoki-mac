@@ -1,0 +1,5 @@
+.DS_Store
+target/
+rust/dokidoki-core/target/
+.build/
+*.xcuserstate
